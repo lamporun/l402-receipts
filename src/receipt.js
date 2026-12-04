@@ -14,7 +14,7 @@ import { canonicalHash } from "./canonical.js";
 export const RECEIPT_VERSION = 1;
 export const GENESIS = "0".repeat(64);
 
-/** @typedef {"split" | "total" | "estimate" | "plain"} Source */
+/** @typedef {"split" | "total" | "estimate" | "none" | "plain"} Source */
 
 /**
  * @typedef {object} Usage
@@ -144,7 +144,8 @@ export function weightedDebit(usage, rates) {
 
 /**
  * The debit a receipt's usage implies, or null when the receipt cannot be
- * recomputed (a response that settled at an estimate, or a plain debit).
+ * recomputed (a response that settled at an estimate, or a plain debit). A
+ * "none" receipt records a response that debited nothing, so its debit is 0.
  * @param {ReceiptBody} r
  */
 export function expectedDebit(r) {
@@ -153,6 +154,7 @@ export function expectedDebit(r) {
 		return (r.usage.prompt ?? 0) + (r.usage.completion ?? 0);
 	}
 	if (r.source === "total" && r.usage) return r.usage.total ?? 0;
+	if (r.source === "none") return 0;
 	return null;
 }
 

@@ -69,6 +69,8 @@ export function rowToBody(row, seq, prev, issuer) {
 		usage = { total: row.total_tokens ?? 0 };
 	} else if (row.source === "estimate") {
 		source = "estimate";
+	} else if (row.source === "none") {
+		source = "none";
 	}
 	return {
 		v: RECEIPT_VERSION,

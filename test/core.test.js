@@ -162,3 +162,10 @@ test("every kind of tampering is caught", () => {
 	// A signature over another receipt.
 	assert.deepEqual(checkSignature({ ...receipts[0], sig: receipts[1].sig }, key.issuer), ["bad signature"]);
 });
+
+test("a none receipt recomputes to a zero debit", () => {
+	const base = { v: 1, source: "none", usage: null, rates: null };
+	assert.equal(expectedDebit({ ...base, debit: 0 }), 0);
+	// A none receipt that debited something does not match its usage.
+	assert.notEqual(expectedDebit({ ...base, debit: 5 }), 5);
+});

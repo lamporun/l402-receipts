@@ -95,6 +95,9 @@ sorted and no whitespace.
 - `estimate`: no usage object was found (for example a stream the client
   abandoned) and the meter settled at its estimate. `usage` and `rates` are
   null, and the debit cannot be recomputed.
+- `none`: no usage object was found and nothing was debited (an upstream
+  error, a model listing, a body without usage that does not settle at the
+  estimate). `usage` and `rates` are null and `debit` must be 0.
 - `plain`: a debit recorded without a usage record.
 
 ## 3. Fetching receipts
