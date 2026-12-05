@@ -42,7 +42,9 @@ origin of its API:
 anchors, a valid Nostr public key. `receipts` and `anchors` MUST be on the
 same origin. `since` is the first UTC day with receipts; bundles with debits
 from before that day have none. A client SHOULD pin the first issuer it sees
-for a seller and treat a change as a problem to report.
+for a seller and treat a change as a problem to report. A seller that signs its
+anchors with a post-quantum key (section 5) adds `"pq_key"`, the URL of its key
+binding.
 
 ## 2. Receipts
 
@@ -168,7 +170,60 @@ issuer SHOULD also:
 
 Anchors chain through `prev`, so a day cannot be removed or replaced either.
 
-## 5. What a buyer checks
+## 5. Post-quantum anchor signatures (optional)
+
+Receipts and anchors are signed with BIP-340 Schnorr on secp256k1, which a
+large enough quantum computer could forge. A seller can also sign each anchor
+with a post-quantum signature, so that its history stays verifiable after that
+key no longer is. One signature a day is enough: an anchor is the Merkle root
+of the day's receipts, so every receipt is covered through its audit path.
+
+The algorithm is SLH-DSA-SHA2-128s (FIPS 205), a hash-based signature: its
+security rests only on SHA-256, like the Merkle tree and the timestamps. Its
+public key is 32 bytes and a signature 7,856 bytes.
+
+**Key binding.** The seller publishes, once, at `<anchors>pq-key.json`:
+
+```json
+{
+  "v": 1,
+  "kind": "pq-key",
+  "issuer": "<the issuer key>",
+  "alg": "slh-dsa-sha2-128s",
+  "pq_pub": "<the post-quantum public key, hex>",
+  "time": 1796400000,
+  "id": "<SHA-256 of the canonical JSON of the fields above>",
+  "sig": "<BIP-340 signature of id by issuer>",
+  "pq_sig": "<SLH-DSA signature of id by pq_pub>"
+}
+```
+
+Both keys sign the same `id`. The seller SHOULD timestamp the binding id with
+OpenTimestamps (`<anchors>pq-key.ots`) and publish it as a Nostr note tagged
+`["x", <binding id>]`, like an anchor. The timestamp is what keeps the binding
+trustworthy later: it shows that the issuer key vouched for the post-quantum
+key before that issuer key could be forged.
+
+**Anchor field.** An anchor made after the binding carries:
+
+```json
+"pq": { "alg": "slh-dsa-sha2-128s", "key": "<binding id>", "sig": "<SLH-DSA signature of the anchor id>" }
+```
+
+`pq` is not part of the anchor `id`, so verifiers of plain version 1 ignore it
+and see the same anchor.
+
+A verifier checks the binding (its `id`, `sig` against the pinned issuer, and
+`pq_sig` against `pq_pub`), then each anchor's `pq.sig` over the anchor id with
+`pq_pub`. After a break of secp256k1, a verifier would rely on `pq.sig`, the
+binding's timestamp and the anchors' timestamps instead of the BIP-340
+signatures.
+
+This protects the record of debits, not payments: Lightning invoices and
+channels still use secp256k1. The L402 credential itself (a macaroon, an
+HMAC, and a SHA-256 preimage) does not depend on elliptic curves.
+
+## 6. What a buyer checks
 
 For the receipts of its bundle, a buyer:
 
@@ -182,17 +237,21 @@ For the receipts of its bundle, a buyer:
 6. compares the usage of each receipt with the usage object of the answer it
    received, when it kept it;
 7. for every receipt on an anchored day, checks the audit path against the
-   signed anchor, and optionally that the anchor is on Nostr and in Bitcoin;
+   signed anchor, and optionally that the anchor is on Nostr and in Bitcoin,
+   and its post-quantum signature when it has one;
 8. keeps the receipts it verified, and later checks that the seller still
    serves the same ones.
 
 Any failure is evidence, signed by the seller, that its meter did not do what
 it claims.
 
-## 6. Reference implementation
+## 7. Reference implementation
 
 [lamporun/l402-receipts](https://github.com/lamporun/l402-receipts) issues
 receipts from a [Lightmeter](https://github.com/lightninglabs/lightmeter)
 database whose store implements Aperture's `meterd.UsageLedger`, anchors
 them, and verifies them. [l402-bridge](https://github.com/lamporun/l402-bridge)
-checks the receipt of every answer as it pays.
+checks the receipt of every answer as it pays. The post-quantum signatures use
+[@noble/post-quantum](https://github.com/paulmillr/noble-post-quantum), which
+at version 0.7.1 has been self-audited by its author but not yet independently
+audited.

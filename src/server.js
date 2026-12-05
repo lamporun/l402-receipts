@@ -7,6 +7,8 @@
 //   GET /receipts/anchors/                the anchored days
 //   GET /receipts/anchors/<day>.json      a day's signed anchor
 //   GET /receipts/anchors/<day>.ots       its OpenTimestamps proof
+//   GET /receipts/anchors/pq-key.json     the post-quantum key binding, if any
+//   GET /receipts/anchors/pq-key.ots      its OpenTimestamps proof
 
 import fs from "node:fs";
 import http from "node:http";
@@ -110,6 +112,7 @@ export function createReceiptServer(o) {
 		anchors: `${o.publicUrl}/receipts/anchors/`,
 		relays: o.relays,
 		since: o.since,
+		...(fs.existsSync(o.anchors.file("pq-key", ".json")) ? { pq_key: `${o.publicUrl}/receipts/anchors/pq-key.json` } : {}),
 		spec: "https://github.com/lamporun/l402-receipts/blob/main/SPEC.md",
 	});
 
@@ -168,7 +171,7 @@ export function createReceiptServer(o) {
 			return sendJson(res, 200, { v: 1, issuer: o.issuer, anchors: days }, { "Cache-Control": "public, max-age=300" });
 		}
 
-		const m = /^\/receipts\/anchors\/(\d{4}-\d{2}-\d{2})\.(json|ots)$/.exec(url.pathname);
+		const m = /^\/receipts\/anchors\/(\d{4}-\d{2}-\d{2}|pq-key)\.(json|ots)$/.exec(url.pathname);
 		if (m) {
 			const file = o.anchors.file(m[1], `.${m[2]}`);
 			let data;

@@ -47,6 +47,7 @@
 	"dependencies": {
 		"@noble/curves": "2.0.1",
 		"@noble/hashes": "2.0.1",
+		"@noble/post-quantum": "0.7.1",
 		"nostr-tools": "2.26.1"
 	},
 	"devDependencies": {

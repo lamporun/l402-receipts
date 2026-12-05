@@ -7,6 +7,7 @@ import { checkAnchor, dayBounds } from "../src/anchor.js";
 import { Ledger } from "../src/ledger.js";
 import { otsFile } from "../src/ots.js";
 import { GENESIS, weightedDebit } from "../src/receipt.js";
+import { makePqBinding, pqKeys } from "../src/pq.js";
 import { createReceiptServer } from "../src/server.js";
 import { verifyBundle, verifyReceipts } from "../src/verify.js";
 import { fakeLightmeter, l402Credential, tempDir, testKey } from "./helpers.js";
@@ -329,4 +330,46 @@ test("a .ots file is read back, and verify checks it against a block explorer", 
 	assert.deepEqual(good.inBitcoin, [{ day: made.day, height: blockHeight }]);
 	const bad = await run("00".repeat(32));
 	assert.match(bad.problems.join("\n"), /does not match block/);
+});
+
+test("anchors also signed with a post-quantum key are verified through the key binding", async (t) => {
+	const s = await seller();
+	t.after(() => s.server.close());
+	/** @type {any[]} */
+	const notes = [];
+	const keys = pqKeys(new Uint8Array(48).fill(9));
+	const binding = makePqBinding({ issuer: s.key.issuer, secretKey: s.key.secretKey, pq: keys, time: s.d2 + 86400 });
+
+	const made = await runAnchorJob({
+		...s.opts,
+		secretKey: s.key.secretKey,
+		relays: ["wss://relay.test"],
+		timestamp: false,
+		now: s.d2 + 86400 + 600,
+		publish: async (event, relays) => (notes.push(event), relays),
+		pq: { binding, secretKey: keys.secretKey },
+	});
+	assert.equal(made.length, 2);
+	for (const a of made) {
+		assert.equal(a.pq?.key, binding.id);
+		assert.deepEqual(checkAnchor(a, s.key.issuer), []);
+	}
+	// The binding is served, announced in discovery and noted on Nostr.
+	const wk = await (await s.fetchImpl("http://seller.test/.well-known/l402-receipts.json")).json();
+	assert.equal(wk.pq_key, "http://seller.test/receipts/anchors/pq-key.json");
+	const served = await (await s.fetchImpl("http://seller.test/receipts/anchors/pq-key.json")).json();
+	assert.equal(served.id, binding.id);
+	assert.ok(notes.some((e) => e.tags.some((/** @type {string[]} */ tag) => tag[0] === "x" && tag[1] === binding.id)));
+
+	let report = await verifyBundle({ seller: "http://seller.test", credential: s.alice.header, fetch: s.fetchImpl });
+	assert.deepEqual(report.problems, []);
+	assert.equal(report.anchored, 3);
+	assert.equal(report.pqAnchored, 3);
+
+	// A forged post-quantum signature on a day's anchor is reported.
+	const a1 = s.anchors.get(made[0].day);
+	const sig = a1.pq.sig;
+	s.anchors.put({ ...a1, pq: { ...a1.pq, sig: sig.slice(0, -2) + (sig.endsWith("00") ? "01" : "00") } });
+	report = await verifyBundle({ seller: "http://seller.test", credential: s.alice.header, fetch: s.fetchImpl });
+	assert.ok(report.problems.some((p) => p.includes("bad post-quantum signature on the anchor")), report.problems.join("; "));
 });

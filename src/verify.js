@@ -8,6 +8,7 @@
 // the daily anchors, and optionally that each anchor was published on Nostr.
 
 import { checkAnchor } from "./anchor.js";
+import { checkAnchorPq, checkPqBinding } from "./pq.js";
 import { parseCredential } from "./credential.js";
 import { verifyInclusion } from "./merkle.js";
 import { query } from "./nostr.js";
@@ -105,6 +106,7 @@ export function checkChain(receipts, { issuer, credential, previous }) {
  * @property {number} anchored receipts proven to be in a daily anchor
  * @property {number} onNostr anchors found on Nostr relays
  * @property {{ day: string, height: number }[]} inBitcoin anchors whose timestamp is in a Bitcoin block
+ * @property {number} pqAnchored receipts whose day anchor also carries a valid post-quantum signature
  * @property {string[]} problems
  * @property {Receipt[]} receipts
  */
@@ -228,8 +230,8 @@ export async function verifyBundle(o) {
 		explorer: o.explorer,
 	});
 	problems.push(...anchoring.problems);
-	const { anchored, onNostr, inBitcoin } = anchoring;
-	return { ok: problems.length === 0, seller: origin, issuer, chain, anchored, onNostr, inBitcoin, problems, receipts };
+	const { anchored, onNostr, inBitcoin, pqAnchored } = anchoring;
+	return { ok: problems.length === 0, seller: origin, issuer, chain, anchored, onNostr, inBitcoin, pqAnchored, problems, receipts };
 }
 
 /**
@@ -268,6 +270,26 @@ async function checkAnchoring(o) {
 	let onNostr = 0;
 	/** @type {{ day: string, height: number }[]} */
 	const inBitcoin = [];
+	// Days whose anchor also carries a valid post-quantum signature, checked
+	// against the seller's key binding (fetched once).
+	/** @type {Set<string>} */
+	const pqDays = new Set();
+	/** @type {any} */
+	let binding;
+	const pqBinding = async () => {
+		if (binding === undefined) {
+			try {
+				const b = await o.getJson(`${origin}/receipts/anchors/pq-key.json`);
+				const issues = checkPqBinding(b, issuer);
+				if (issues.length) problems.push(...issues.map((p) => `post-quantum key: ${p}`));
+				binding = issues.length ? null : b;
+			} catch (e) {
+				problems.push(`post-quantum key: ${/** @type {Error} */ (e).message}`);
+				binding = null;
+			}
+		}
+		return binding;
+	};
 	for (const r of o.receipts) {
 		const proof = o.proofs?.[r.id] ?? o.proofs?.[r.seq];
 		if (!proof) {
@@ -284,6 +306,14 @@ async function checkAnchoring(o) {
 				const issues = checkAnchor(a, issuer);
 				if (issues.length) problems.push(...issues.map((p) => `anchor ${proof.day}: ${p}`));
 				anchors.set(proof.day, issues.length ? null : a);
+				if (!issues.length && a.pq) {
+					const b = await pqBinding();
+					if (b) {
+						const pqIssues = checkAnchorPq(a, b);
+						if (pqIssues.length) problems.push(...pqIssues.map((p) => `anchor ${proof.day}: ${p}`));
+						else pqDays.add(proof.day);
+					}
+				}
 				if (!issues.length && o.checkBitcoin) {
 					const found = await checkTimestamp(a, origin, o.explorer ?? "https://mempool.space/api", o.fetchImpl).catch((e) => {
 						problems.push(`anchor ${proof.day}: timestamp: ${e.message}`);
@@ -308,7 +338,12 @@ async function checkAnchoring(o) {
 			anchored += 1;
 		}
 	}
-	return { anchored, unproven, onNostr, inBitcoin, problems };
+	let pqAnchored = 0;
+	for (const r of o.receipts) {
+		const proof = o.proofs?.[r.id] ?? o.proofs?.[r.seq];
+		if (proof && pqDays.has(proof.day)) pqAnchored += 1;
+	}
+	return { anchored, unproven, onNostr, inBitcoin, pqAnchored, problems };
 }
 
 /**
@@ -396,6 +431,6 @@ export async function verifyReceipts(o) {
 		explorer: o.explorer,
 	});
 	problems.push(...anchoring.problems);
-	const { anchored, unproven, onNostr, inBitcoin } = anchoring;
-	return { ok: problems.length === 0, seller: origin, issuer, checked, anchored, unproven, onNostr, inBitcoin, problems };
+	const { anchored, unproven, onNostr, inBitcoin, pqAnchored } = anchoring;
+	return { ok: problems.length === 0, seller: origin, issuer, checked, anchored, unproven, onNostr, inBitcoin, pqAnchored, problems };
 }

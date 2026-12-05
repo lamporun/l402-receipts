@@ -25,12 +25,14 @@ Buyers:
 
 Sellers (next to a Lightmeter whose store keeps the usage ledger):
   l402-receipts keygen --out <key file>
+  l402-receipts keygen-pq --out <seed file>
+      a post-quantum (SLH-DSA-SHA2-128s) key seed; pass it to anchor as --pq-key
   l402-receipts serve  --db <lightmeter.db> --key <key file> --anchors <dir>
       --public-url https://example.com --since YYYY-MM-DD
       [--listen 127.0.0.1:10050] [--relay wss://... ...]
   l402-receipts anchor --db <lightmeter.db> --key <key file> --anchors <dir>
       --public-url https://example.com --since YYYY-MM-DD
-      [--relay wss://... ...] [--no-ots]
+      [--relay wss://... ...] [--no-ots] [--pq-key <seed file>]
 `;
 
 /** @param {string} msg @returns {never} */
@@ -81,6 +83,7 @@ const { values: a, positionals } = parseArgs({
 		listen: { type: "string", default: "127.0.0.1:10050" },
 		relay: { type: "string", multiple: true, default: [] },
 		"no-ots": { type: "boolean", default: false },
+		"pq-key": { type: "string" },
 		help: { type: "boolean", short: "h", default: false },
 	},
 	allowPositionals: true,
@@ -107,6 +110,25 @@ if (cmd === "keygen") {
 	process.exit(0);
 }
 
+if (cmd === "keygen-pq") {
+	const out = need(a.out, "out");
+	if (fs.existsSync(out)) fail(`${out} exists, refusing to overwrite a key`);
+	const { pqKeys } = await import("../src/pq.js");
+	const seed = crypto.getRandomValues(new Uint8Array(48));
+	fs.writeFileSync(out, `${bytesToHex(seed)}\n`, { mode: 0o600, flag: "wx" });
+	console.log(`post-quantum key seed written to ${out}\npublic key: ${bytesToHex(pqKeys(seed).publicKey)}`);
+	process.exit(0);
+}
+
+/** @param {string} file */
+function loadPqSeed(file) {
+	const st = fs.statSync(file);
+	if (st.mode & 0o077) fail(`${file} must not be readable by others (chmod 600)`);
+	const hex = fs.readFileSync(file, "utf8").trim();
+	if (!/^[0-9a-f]{96}$/.test(hex)) fail(`${file} does not hold a 48-byte hex seed`);
+	return hexToBytes(hex);
+}
+
 if (cmd === "verify") {
 	const { verifyBundle } = await import("../src/verify.js");
 	const credential =
@@ -131,6 +153,7 @@ if (cmd === "verify") {
 		if (c.initialTokens !== null) console.log(`bundle ${n(c.initialTokens)} tokens, debited ${n(c.debited)}, ${n(c.remaining ?? 0)} left`);
 		console.log(`${report.anchored} of ${c.receipts} receipts proven in a daily anchor${a.nostr ? `, ${report.onNostr} anchor${report.onNostr === 1 ? "" : "s"} found on Nostr` : ""}`);
 		for (const b of report.inBitcoin) console.log(`anchor of ${b.day} timestamped in Bitcoin block ${b.height.toLocaleString("en-US")}`);
+		if (report.pqAnchored) console.log(`${report.pqAnchored} in an anchor that also carries a valid post-quantum signature (SLH-DSA)`);
 		if (report.ok) console.log("OK: every receipt checks out");
 		else for (const p of report.problems) console.log(`PROBLEM: ${p}`);
 	}
@@ -166,6 +189,7 @@ if (cmd === "check") {
 		console.log(`${c.receipts} receipts signed by the issuer: ${c.recomputed} debits recomputed exactly, ${c.estimated} settled at an estimate`);
 		console.log(`${report.anchored} of ${c.receipts} proven in a daily anchor${report.unproven ? ` (${report.unproven} without a proof yet: anchors are made after each UTC day)` : ""}${a.nostr ? `, ${report.onNostr} anchor${report.onNostr === 1 ? "" : "s"} found on Nostr` : ""}`);
 		for (const b of report.inBitcoin) console.log(`anchor of ${b.day} timestamped in Bitcoin block ${b.height.toLocaleString("en-US")}`);
+		if (report.pqAnchored) console.log(`${report.pqAnchored} in an anchor that also carries a valid post-quantum signature (SLH-DSA)`);
 		if (report.ok) console.log("OK: every receipt checks out");
 		else for (const p of report.problems) console.log(`PROBLEM: ${p}`);
 	}
@@ -184,7 +208,21 @@ if (cmd === "serve" || cmd === "anchor") {
 	const relays = /** @type {string[]} */ (a.relay);
 
 	if (cmd === "anchor") {
+		/** @type {{ binding: any, secretKey: Uint8Array } | undefined} */
+		let pq;
+		if (a["pq-key"]) {
+			const { pqKeys, makePqBinding } = await import("../src/pq.js");
+			const keys = pqKeys(loadPqSeed(a["pq-key"]));
+			// Keep the published binding (and its timestamp) while the key is the same.
+			const current = anchors.readJson("pq-key", ".json");
+			const binding =
+				current && current.issuer === key.issuer && current.pq_pub === bytesToHex(keys.publicKey)
+					? current
+					: makePqBinding({ issuer: key.issuer, secretKey: key.secretKey, pq: keys, time: Math.floor(Date.now() / 1000) });
+			pq = { binding, secretKey: keys.secretKey };
+		}
 		await runAnchorJob({
+			pq,
 			ledger,
 			anchors,
 			secretKey: key.secretKey,
@@ -207,6 +245,6 @@ if (cmd === "serve" || cmd === "anchor") {
 	const stop = () => server.close(() => (ledger.close(), process.exit(0)));
 	process.on("SIGTERM", stop);
 	process.on("SIGINT", stop);
-} else if (!["keygen", "verify", "check"].includes(cmd)) {
+} else if (!["keygen", "keygen-pq", "verify", "check"].includes(cmd)) {
 	fail(`unknown command ${cmd}\n\n${HELP}`);
 }

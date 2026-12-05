@@ -120,6 +120,26 @@ The service only reads the meter's database. Lampo runs it as its own user
 with a systemd sandbox; the units are in
 [lamporun/lampo](https://github.com/lamporun/lampo/tree/main/deploy/systemd).
 
+## Post-quantum anchors
+
+A seller can also sign each daily anchor with SLH-DSA-SHA2-128s (FIPS 205), a
+hash-based signature, so the history of debits stays verifiable even after a
+quantum computer could forge secp256k1 signatures. One signature a day covers
+every receipt through its audit path. The post-quantum key is bound to the
+issuer key by a document both keys sign, timestamped in Bitcoin and noted on
+Nostr. See [SPEC.md, section 5](SPEC.md#5-post-quantum-anchor-signatures-optional).
+
+```
+l402-receipts keygen-pq --out pq.seed
+l402-receipts anchor ... --pq-key pq.seed
+```
+
+`verify` and `check` report how many receipts sit in an anchor with a valid
+post-quantum signature. This covers the record of debits, not payments: Lightning
+invoices and channels still use secp256k1. The library used,
+[@noble/post-quantum](https://github.com/paulmillr/noble-post-quantum) 0.7.1,
+is self-audited by its author, not yet independently audited.
+
 ## What receipts do not prove
 
 Receipts hold the seller to the arithmetic and the history of every debit.

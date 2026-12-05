@@ -3,6 +3,8 @@
 //   <day>.json        the signed anchor, served publicly
 //   <day>.ots         its OpenTimestamps proof, served publicly
 //   <day>.ots.json    the stamp state the proof is rebuilt from on upgrade
+//   pq-key.json       the post-quantum key binding (optional), with its own
+//                     .ots, .ots.json and .nostr.json like a day
 //   <day>.nostr.json  the published Nostr note and the relays that took it
 
 import fs from "node:fs";
@@ -10,6 +12,7 @@ import path from "node:path";
 import { finalizeEvent } from "nostr-tools/pure";
 import { addDays, anchorNote, dayBounds, dayOf, makeAnchor } from "./anchor.js";
 import { publish as nostrPublish } from "./nostr.js";
+import { pqKeyNote, pqSignAnchor } from "./pq.js";
 import { GENESIS } from "./receipt.js";
 import * as ots from "./ots.js";
 
@@ -89,6 +92,7 @@ export class AnchorDir {
  * @property {number} [now] unix seconds, for tests
  * @property {(msg: string) => void} [log]
  * @property {(event: any, relays: string[]) => Promise<string[]>} [publish]
+ * @property {{ binding: import("./pq.js").PqBinding, secretKey: Uint8Array }} [pq] post-quantum key: new anchors get its signature
  */
 
 /**
@@ -111,22 +115,41 @@ export async function runAnchorJob(o) {
 		const [from, to] = dayBounds(day);
 		const leaves = o.ledger.idsBetween(from, to);
 		const a = makeAnchor({ day, leaves, prev, issuer: o.issuer, secretKey: o.secretKey });
+		if (o.pq) a.pq = pqSignAnchor(a, o.pq.binding, o.pq.secretKey);
 		o.anchors.put(a);
 		made.push(a);
 		prev = a.id;
 		log(`anchored ${day}: ${a.count} receipts, root ${a.root}`);
 	}
 
+	// The key binding is published once, and timestamped and noted like a
+	// day, so it can be shown to predate any break of the issuer key.
+	/** @type {{ name: string, id: string, note: () => any }[]} */
+	const items = [];
+	if (o.pq) {
+		const b = o.pq.binding;
+		const current = o.anchors.readJson("pq-key", ".json");
+		if (!current || current.id !== b.id) {
+			o.anchors.writeJson("pq-key", ".json", b);
+			log(`wrote the post-quantum key binding ${b.id}`);
+		}
+		const url = `${o.publicUrl}/receipts/anchors/pq-key.json`;
+		items.push({ name: "pq-key", id: b.id, note: () => pqKeyNote(b, url, o.seller) });
+	}
 	for (const d of o.anchors.days()) {
 		const a = /** @type {Anchor} */ (o.anchors.get(d));
-		const url = `${o.publicUrl}/receipts/anchors/${d}.json`;
+		if (a.count > 0) items.push({ name: d, id: a.id, note: () => anchorNote(a, `${o.publicUrl}/receipts/anchors/${d}.json`, o.seller) });
+		else items.push({ name: d, id: a.id, note: () => null });
+	}
+
+	for (const { name: d, id, note } of items) {
 
 		if (o.timestamp) {
 			/** @type {ots.OtsState | null} */
 			let state = o.anchors.readJson(d, ".ots.json");
 			try {
 				if (!state) {
-					state = await ots.stamp(a.id);
+					state = await ots.stamp(id);
 					log(`timestamped ${d} with ${state.branches.length} calendars`);
 				} else if (state.branches.some((b) => !b.complete)) {
 					const up = await ots.upgrade(state);
@@ -144,9 +167,10 @@ export async function runAnchorJob(o) {
 			}
 		}
 
-		if (o.relays.length && a.count > 0 && !o.anchors.readJson(d, ".nostr.json")) {
+		const template = o.relays.length && !o.anchors.readJson(d, ".nostr.json") ? note() : null;
+		if (template) {
 			try {
-				const event = finalizeEvent(anchorNote(a, url, o.seller), o.secretKey);
+				const event = finalizeEvent(template, o.secretKey);
 				const accepted = await publish(event, o.relays);
 				if (accepted.length) {
 					o.anchors.writeJson(d, ".nostr.json", { event, relays: accepted });
