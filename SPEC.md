@@ -180,7 +180,10 @@ of the day's receipts, so every receipt is covered through its audit path.
 
 The algorithm is SLH-DSA-SHA2-128s (FIPS 205), a hash-based signature: its
 security rests only on SHA-256, like the Merkle tree and the timestamps. Its
-public key is 32 bytes and a signature 7,856 bytes.
+public key is 32 bytes and a signature 7,856 bytes. Signatures use the pure
+interface of FIPS 205 (`slh_sign` with an empty context string, so the signed
+input is `0x00 || 0x00 || message`), and the message is always the 32 bytes of
+an `id`, not its hex.
 
 **Key binding.** The seller publishes, once, at `<anchors>pq-key.json`:
 
