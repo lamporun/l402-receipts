@@ -170,6 +170,15 @@ issuer SHOULD also:
 
 Anchors chain through `prev`, so a day cannot be removed or replaced either.
 
+An issuer signs one anchor per day. Two anchors signed by the same issuer for
+the same `day`, or whose event ranges overlap, with different `id`s are
+equivocation: the two signatures prove it on their own, whatever their
+timestamps say, since a timestamp shows only that an anchor existed, not that
+it is the right one. A verifier that finds such a pair reports it as its own
+result, apart from an invalid signature or a missing day, and keeps both
+anchors and the newest anchor both reach through `prev`, where the histories
+diverge.
+
 ## 5. Post-quantum anchor signatures (optional)
 
 Receipts and anchors are signed with BIP-340 Schnorr on secp256k1, which a
