@@ -99,6 +99,12 @@ it is merged, build Lightmeter from the `usage-ledger` branch of
 [lamporun/lightmeter](https://github.com/lamporun/lightmeter/tree/usage-ledger),
 which requires Aperture master.
 
+Set `retentiondays: 0` in Lightmeter's config. Its default prunes usage rows
+after 90 days, even for a bundle still in use, and receipts are rebuilt from
+those rows: a pruned row would renumber the rest of the bundle's chain, and a
+buyer's earlier receipts would no longer match. Lampo keeps every row; it is
+also the accounting record.
+
 ```sh
 # A dedicated key, readable only by the service user.
 l402-receipts keygen --out /etc/l402-receipts/key
