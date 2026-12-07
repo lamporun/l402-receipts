@@ -91,13 +91,11 @@ l402-receipts reads a [Lightmeter](https://github.com/lightninglabs/lightmeter)
 database. The meter has to record the usage behind every debit and the
 payment behind every token: that is the optional `meterd.UsageLedger`
 interface of Aperture's meter, implemented by Lightmeter's sqlite store.
-The Aperture side is merged
-([aperture#346](https://github.com/lightninglabs/aperture/pull/346)); the
-Lightmeter side is in review
-([lightmeter#9](https://github.com/lightninglabs/lightmeter/pull/9)). Until
-it is merged, build Lightmeter from the `usage-ledger` branch of
-[lamporun/lightmeter](https://github.com/lamporun/lightmeter/tree/usage-ledger),
-which requires Aperture master.
+Both sides are merged
+([aperture#346](https://github.com/lightninglabs/aperture/pull/346),
+[lightmeter#9](https://github.com/lightninglabs/lightmeter/pull/9)): build
+Lightmeter from its `main` branch, which requires Aperture master, until
+they are in a release.
 
 Set `retentiondays: 0` in Lightmeter's config. Its default prunes usage rows
 after 90 days, even for a bundle still in use, and receipts are rebuilt from
